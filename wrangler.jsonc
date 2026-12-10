@@ -1,0 +1,16 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "bot-muka",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "ai": { "binding": "AI" },
+  "assets": { "directory": "public" },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "bot-muka",
+      "database_id": "7e120796-a9a4-40c0-b8a0-4655393d9d18"
+    }
+  ],
+  "observability": { "enabled": true }
+}

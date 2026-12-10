@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Учёт времени</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  :root {
+    --bg: var(--tg-theme-bg-color, #ffffff);
+    --card: var(--tg-theme-secondary-bg-color, #f1f2f4);
+    --text: var(--tg-theme-text-color, #15171a);
+    --hint: var(--tg-theme-hint-color, #7a808a);
+    --accent: var(--tg-theme-button-color, #2481cc);
+    --accent-text: var(--tg-theme-button-text-color, #ffffff);
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 16px/1.4 system-ui, sans-serif; padding: 12px 12px 32px; max-width: 520px; margin: 0 auto; }
+  button, input { font: inherit; color: inherit; }
+  button { border: 0; cursor: pointer; background: var(--card); border-radius: 12px; padding: 10px; }
+  button:disabled { opacity: .35; cursor: default; }
+  [hidden] { display: none !important; }
+  .tabs { display: flex; gap: 4px; background: var(--card); border-radius: 14px; padding: 4px; margin-bottom: 14px; }
+  .tabs button { flex: 1; padding: 8px; }
+  .tabs button.active { background: var(--accent); color: var(--accent-text); }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .task { padding: 20px 10px; border-radius: 16px; display: flex; flex-direction: column; align-items: center; gap: 4px; border: 2px solid transparent; }
+  .task .icon { font-size: 34px; }
+  .task.running { border-color: var(--accent); }
+  .task small { color: var(--accent); font-variant-numeric: tabular-nums; min-height: 1.4em; }
+  #back { background: none; color: var(--accent); padding: 4px 0; }
+  #timer { text-align: center; }
+  #timer h1 { font-size: 24px; margin-top: 24px; }
+  #clock { font-size: 64px; font-weight: 600; font-variant-numeric: tabular-nums; margin: 24px 0 8px; }
+  #note { color: var(--hint); min-height: 3em; margin-bottom: 16px; }
+  .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .actions button { padding: 18px; font-size: 18px; font-weight: 600; }
+  #start { background: #1f9d55; color: #fff; }
+  #stop { background: #d64545; color: #fff; }
+  .period { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 12px; min-height: 40px; }
+  .period input { background: var(--card); border: 0; border-radius: 10px; padding: 8px 12px; }
+  .period button { min-width: 40px; }
+  .card { background: var(--card); border-radius: 16px; padding: 14px; margin-bottom: 12px; }
+  .card h2 { font-size: 14px; font-weight: 600; color: var(--hint); margin-bottom: 10px; }
+  #total { font-size: 32px; font-weight: 600; }
+  .row { display: flex; justify-content: space-between; gap: 8px; margin-top: 10px; }
+  .row.empty { color: var(--hint); }
+  .track { height: 8px; border-radius: 4px; background: var(--bg); margin-top: 4px; overflow: hidden; }
+  .track div { height: 100%; border-radius: 4px; }
+  .week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; text-align: center; font-size: 12px; }
+  .column { height: 120px; display: flex; flex-direction: column-reverse; background: var(--bg); border-radius: 6px; overflow: hidden; margin-bottom: 4px; }
+  .week small { display: block; color: var(--hint); font-size: 10px; min-height: 1.4em; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+  th { text-align: left; color: var(--hint); font-weight: 500; font-size: 12px; }
+  th, td { padding: 6px 4px; border-bottom: 1px solid var(--bg); }
+  th:last-child, td:last-child { text-align: right; white-space: nowrap; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+  #error { background: #d64545; color: #fff; border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; }
+</style>
+</head>
+<body>
+<nav class="tabs">
+  <button id="tab-tasks" class="active">Таймер</button>
+  <button id="tab-stats">Статистика</button>
+</nav>
+<div id="error" hidden></div>
+
+<section id="menu" class="grid"></section>
+
+<section id="timer" hidden>
+  <button id="back">← Все задачи</button>
+  <h1 id="title"></h1>
+  <div id="clock">00:00:00</div>
+  <p id="note"></p>
+  <div class="actions">
+    <button id="start">Старт</button>
+    <button id="stop">Стоп</button>
+  </div>
+</section>
+
+<section id="stats" hidden>
+  <div class="tabs">
+    <button data-mode="day">День</button>
+    <button data-mode="week">Неделя</button>
+    <button data-mode="date">Дата</button>
+  </div>
+  <div class="period">
+    <button id="prev" aria-label="Предыдущая неделя">‹</button>
+    <span id="period-label"></span>
+    <button id="next" aria-label="Следующая неделя">›</button>
+    <input id="date" type="date" aria-label="Дата">
+  </div>
+  <div class="card"><h2>Всего</h2><div id="total"></div></div>
+  <div class="card"><h2>По задачам</h2><div id="by-task"></div></div>
+  <div class="card" id="week-card"><h2>По дням недели</h2><div id="week" class="week"></div></div>
+  <div class="card"><h2>Когда</h2><div id="log"></div></div>
+</section>
+
+<script>
+const tg = window.Telegram?.WebApp;
+tg?.ready();
+tg?.expand();
+
+const TASKS = {
+  study:   { name: "Учёба",    icon: "📚", color: "#3b82f6" },
+  work:    { name: "Работа",   icon: "💼", color: "#8b5cf6" },
+  stretch: { name: "Растяжка", icon: "🧘", color: "#10b981" },
+  sport:   { name: "Спорт",    icon: "🏃", color: "#ef4444" },
+  reading: { name: "Чтение",   icon: "📖", color: "#f59e0b" },
+  writing: { name: "Письмо",   icon: "✍️", color: "#ec4899" },
+};
+const WEEKDAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+
+const $ = (id) => document.getElementById(id);
+
+let running = null;      // { task, startedAt } с сервера
+let clockOffset = 0;     // разница между часами сервера и телефона
+let selected = null;     // открытая задача
+let lastRecorded = null; // { task, ms } только что остановленный отрезок
+let busy = false;
+let mode = "day";
+let weekShift = 0;
+let statsRequest = 0;
+
+const serverNow = () => Date.now() + clockOffset;
+
+async function api(path, body) {
+  const response = await fetch(path, {
+    method: body ? "POST" : "GET",
+    headers: { authorization: "tma " + (tg?.initData ?? ""), "content-type": "application/json" },
+    body: body && JSON.stringify(body),
+  });
+  if (response.status === 401) throw new Error("Откройте приложение заново из чата с ботом.");
+  if (!response.ok) throw new Error("Сервер вернул ошибку. Попробуйте ещё раз.");
+  const data = await response.json();
+  clockOffset = data.now - Date.now();
+  return data;
+}
+
+function showError(error) {
+  $("error").textContent = error instanceof TypeError ? "Нет связи с сервером." : error.message;
+  $("error").hidden = false;
+}
+
+/* ---------- Таймер ---------- */
+
+const pad = (n) => String(n).padStart(2, "0");
+
+function clockText(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`;
+}
+
+function durationText(ms) {
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return `${s} с`;
+  const minutes = Math.floor(s / 60);
+  if (minutes < 60) return `${minutes} мин`;
+  return `${Math.floor(minutes / 60)} ч ${pad(minutes % 60)} мин`;
+}
+
+for (const [id, task] of Object.entries(TASKS)) {
+  const button = document.createElement("button");
+  button.className = "task";
+  button.dataset.task = id;
+  button.innerHTML = `<span class="icon">${task.icon}</span><span>${task.name}</span><small></small>`;
+  button.onclick = () => { selected = id; lastRecorded = null; show("timer"); };
+  $("menu").append(button);
+}
+
+function renderTimer() {
+  const elapsed = running ? serverNow() - running.startedAt : 0;
+  for (const button of $("menu").children) {
+    const active = running?.task === button.dataset.task;
+    button.classList.toggle("running", active);
+    button.querySelector("small").textContent = active ? clockText(elapsed) : "";
+  }
+  if (!selected) return;
+
+  const active = running?.task === selected;
+  $("title").textContent = `${TASKS[selected].icon} ${TASKS[selected].name}`;
+  $("clock").textContent = clockText(active ? elapsed : 0);
+  $("start").disabled = busy || active;
+  $("stop").disabled = busy || !active;
+
+  let note = "Нажмите «Старт», чтобы начать.";
+  if (active) note = "Таймер идёт, даже если закрыть приложение.";
+  else if (running) note = `Сейчас идёт «${TASKS[running.task].name}». «Старт» остановит её и запустит эту задачу.`;
+  else if (lastRecorded?.task === selected) note = `Записано: ${durationText(lastRecorded.ms)}.`;
+  $("note").textContent = note;
+}
+
+async function loadState() {
+  try {
+    running = (await api("/api/state")).running;
+    $("error").hidden = true;
+  } catch (error) {
+    showError(error);
+  }
+  renderTimer();
+}
+
+async function press(action) {
+  if (busy) return;
+  busy = true;
+  renderTimer();
+  const before = running;
+  try {
+    const data = await api(`/api/${action}`, { task: selected });
+    running = data.running;
+    lastRecorded = action === "stop" && before ? { task: before.task, ms: data.now - before.startedAt } : null;
+    $("error").hidden = true;
+    tg?.HapticFeedback?.impactOccurred("medium");
+  } catch (error) {
+    showError(error);
+  }
+  busy = false;
+  renderTimer();
+}
+
+$("start").onclick = () => press("start");
+$("stop").onclick = () => press("stop");
+$("back").onclick = () => show("menu");
+
+/* ---------- Статистика ---------- */
+
+function startOfDay(date) {
+  const d = new Date(date);
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+// Через setDate, чтобы переход на летнее время не сдвигал границы дней.
+function addDays(date, days) {
+  const d = new Date(date);
+  d.setDate(d.getDate() + days);
+  return d;
+}
+
+const dateKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const shortDate = (d) => d.toLocaleDateString("ru-RU", { day: "numeric", month: "short" });
+const timeText = (ms) => new Date(ms).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+
+function period() {
+  const today = startOfDay(serverNow());
+  if (mode === "week") {
+    const monday = addDays(today, -((today.getDay() + 6) % 7) + weekShift * 7);
+    return { from: monday, to: addDays(monday, 7) };
+  }
+  const day = mode === "date" && $("date").value ? startOfDay($("date").value + "T00:00") : today;
+  return { from: day, to: addDays(day, 1) };
+}
+
+// Сколько миллисекунд отрезка попадает в интервал [from, to).
+const overlap = (s, from, to) => Math.max(0, Math.min(s.endedAt ?? serverNow(), to) - Math.max(s.startedAt, from));
+
+async function loadStats() {
+  const request = ++statsRequest;
+  const { from, to } = period();
+
+  for (const button of document.querySelectorAll("[data-mode]")) {
+    button.classList.toggle("active", button.dataset.mode === mode);
+  }
+  $("prev").hidden = $("next").hidden = mode !== "week";
+  $("next").disabled = weekShift >= 0;
+  $("date").hidden = mode !== "date";
+  $("period-label").hidden = mode === "date";
+  $("period-label").textContent = mode === "week"
+    ? `${shortDate(from)} — ${shortDate(addDays(to, -1))}`
+    : `Сегодня, ${shortDate(from)}`;
+  $("week-card").hidden = mode !== "week";
+
+  try {
+    const { sessions } = await api(`/api/stats?from=${from.getTime()}&to=${to.getTime()}`);
+    if (request !== statsRequest) return; // пользователь уже выбрал другой период
+    $("error").hidden = true;
+    renderStats(sessions, from, to);
+  } catch (error) {
+    if (request === statsRequest) {
+      renderStats([], from, to);
+      showError(error);
+    }
+  }
+}
+
+function renderStats(sessions, from, to) {
+  const totals = Object.fromEntries(Object.keys(TASKS).map((id) => [id, 0]));
+  for (const s of sessions) totals[s.task] += overlap(s, from.getTime(), to.getTime());
+  const total = Object.values(totals).reduce((a, b) => a + b, 0);
+  const max = Math.max(...Object.values(totals), 1);
+
+  $("total").textContent = durationText(total);
+  $("by-task").innerHTML = Object.entries(TASKS)
+    .sort(([a], [b]) => totals[b] - totals[a])
+    .map(([id, task]) => `
+      <div class="row ${totals[id] ? "" : "empty"}">
+        <span>${task.icon} ${task.name}</span><span>${totals[id] ? durationText(totals[id]) : "—"}</span>
+      </div>
+      <div class="track"><div style="width:${(totals[id] / max) * 100}%;background:${task.color}"></div></div>`)
+    .join("");
+
+  if (mode === "week") {
+    const days = WEEKDAYS.map((label, i) => {
+      const start = addDays(from, i).getTime();
+      const end = addDays(from, i + 1).getTime();
+      const parts = Object.keys(TASKS).map((id) => ({
+        id,
+        ms: sessions.filter((s) => s.task === id).reduce((sum, s) => sum + overlap(s, start, end), 0),
+      }));
+      return { label, parts, ms: parts.reduce((sum, p) => sum + p.ms, 0) };
+    });
+    const longest = Math.max(...days.map((d) => d.ms), 1);
+    $("week").innerHTML = days.map((d) => `
+      <div>
+        <div class="column">${d.parts.filter((p) => p.ms).map((p) =>
+          `<div style="height:${(p.ms / longest) * 100}%;background:${TASKS[p.id].color}"></div>`).join("")}</div>
+        ${d.label}<small>${d.ms ? hoursShort(d.ms) : ""}</small>
+      </div>`).join("");
+  }
+
+  const rows = sessions.map((s) => {
+    // Отрезок, перешедший через полночь, показываем только в пределах периода.
+    const start = Math.max(s.startedAt, from.getTime());
+    const end = Math.min(s.endedAt ?? serverNow(), to.getTime());
+    const endLabel = s.endedAt === null && end < to.getTime() ? "идёт" : end === to.getTime() ? "24:00" : timeText(end);
+    const day = mode === "week" ? `${shortDate(new Date(start))}, ` : "";
+    return `<tr>
+      <td>${day}${timeText(start)}–${endLabel}</td>
+      <td><span class="dot" style="background:${TASKS[s.task].color}"></span>${TASKS[s.task].name}</td>
+      <td>${durationText(end - start)}</td>
+    </tr>`;
+  });
+  $("log").innerHTML = rows.length
+    ? `<table><tr><th>Время</th><th>Задача</th><th>Длительность</th></tr>${rows.join("")}</table>`
+    : `<div class="row empty">За этот период записей нет.</div>`;
+}
+
+function hoursShort(ms) {
+  const minutes = Math.floor(ms / 60000);
+  return minutes < 60 ? `${minutes}м` : `${Math.floor(minutes / 60)}ч${pad(minutes % 60)}`;
+}
+
+for (const button of document.querySelectorAll("[data-mode]")) {
+  button.onclick = () => { mode = button.dataset.mode; weekShift = 0; loadStats(); };
+}
+$("prev").onclick = () => { weekShift--; loadStats(); };
+$("next").onclick = () => { weekShift++; loadStats(); };
+$("date").onchange = loadStats;
+$("date").value = dateKey(new Date());
+
+/* ---------- Переключение экранов ---------- */
+
+function show(screen) {
+  $("menu").hidden = screen !== "menu";
+  $("timer").hidden = screen !== "timer";
+  $("stats").hidden = screen !== "stats";
+  $("tab-tasks").classList.toggle("active", screen !== "stats");
+  $("tab-stats").classList.toggle("active", screen === "stats");
+  if (screen === "menu") selected = null;
+  if (screen === "stats") loadStats();
+  else renderTimer();
+}
+
+$("tab-tasks").onclick = () => show("menu");
+$("tab-stats").onclick = () => show("stats");
+
+setInterval(renderTimer, 1000);
+// Состояние могли изменить с другого устройства, пока приложение было свёрнуто.
+document.addEventListener("visibilitychange", () => { if (!document.hidden) loadState(); });
+loadState();
+</script>
+</body>
+</html>
